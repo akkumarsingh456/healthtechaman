@@ -115,3 +115,15 @@ USING (
 
 COMMENT ON FUNCTION public.current_student_id() IS
 'Returns the student row linked to auth.uid(); SECURITY DEFINER prevents recursive RLS evaluation in student-owned table policies.';
+
+-- Student leave-approval timeline
+DROP POLICY IF EXISTS "Students can view own leave workflow" ON public.leave_approval_workflow;
+CREATE POLICY "Students can view own leave workflow"
+ON public.leave_approval_workflow FOR SELECT TO authenticated
+USING (
+  medical_leave_request_id IN (
+    SELECT mlr.id
+    FROM public.medical_leave_requests AS mlr
+    WHERE mlr.student_id = public.current_student_id()
+  )
+);
