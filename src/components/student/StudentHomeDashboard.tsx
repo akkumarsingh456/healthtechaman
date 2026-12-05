@@ -64,7 +64,7 @@ const StudentHomeDashboard = () => {
         .limit(3);
       return data || [];
     },
-    enabled: !!user,
+    enabled: !!user && !!student,
   });
 
   // Fetch stats
