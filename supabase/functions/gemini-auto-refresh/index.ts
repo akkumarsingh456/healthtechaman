@@ -122,7 +122,7 @@ Deno.serve(async (req) => {
         const { data: candidates, error: candidateError } = await admin
           .from("students")
           .select("id, user_id, email, roll_number")
-          .ilike("email", verifiedEmail)
+          .eq("email", verifiedEmail)
           .limit(2);
         if (candidateError) throw candidateError;
 
@@ -133,8 +133,15 @@ Deno.serve(async (req) => {
           if (candidate.user_id && candidate.user_id !== user.id) {
             const { data: previousOwner, error: previousOwnerError } =
               await admin.auth.admin.getUserById(candidate.user_id);
-            if (previousOwner) {
-              issues.push("A matching student record is still linked to another active login. No account link was changed.");
+            if (previousOwner?.user) {
+              const previousEmail = (previousOwner.user.email || "").trim().toLowerCase();
+              const previousEmailVerified = !!previousOwner.user.email_confirmed_at;
+              const studentEmail = (candidate.email || "").trim().toLowerCase();
+              if (previousEmailVerified && previousEmail === verifiedEmail && studentEmail === verifiedEmail) {
+                canRecover = true;
+              } else {
+                issues.push("A matching student record is still linked to a different active account. No account link was changed.");
+              }
             } else if (previousOwnerError && previousOwnerError.status === 404) {
               canRecover = true;
             } else if (previousOwnerError) {
@@ -157,6 +164,11 @@ Deno.serve(async (req) => {
             if (linked) {
               student = linked;
               repairs.push("Reconnected the existing student record to this verified login.");
+              if (candidate.user_id && candidate.user_id !== user.id) {
+                const { data: movedAppointments, error: appointmentMoveError } = await admin.from("appointments").update({ patient_id: user.id }).eq("patient_id", candidate.user_id).select("id");
+                if (appointmentMoveError) throw appointmentMoveError;
+                if (movedAppointments?.length) repairs.push("Reconnected " + movedAppointments.length + " appointment records to this verified login.");
+              }
             }
           }
         } else if ((candidates?.length ?? 0) > 1) {
@@ -187,14 +199,19 @@ Deno.serve(async (req) => {
         admin.from("appointments").select("id", { count: "exact", head: true }).eq("patient_id", user.id),
         admin.from("student_profiles").select("student_id").eq("student_id", student.id).maybeSingle(),
       ]);
+      const recordErrors = [leaves.error, visits.error, rx.error, labs.error, appts.error, profile.error].filter(Boolean);
+      if (recordErrors.length) {
+        throw new Error("Could not verify every student record category: " + recordErrors.map((e: any) => e.message).join("; "));
+      }
       counts.medical_leaves = leaves.count ?? 0;
       counts.health_visits = visits.count ?? 0;
       counts.prescriptions = rx.count ?? 0;
       counts.lab_reports = labs.count ?? 0;
       counts.appointments = appts.count ?? 0;
       if (!profile.data) {
-        const { error } = await admin.from("student_profiles").insert({ student_id: student.id });
-        if (!error) repairs.push("Created your missing health profile record.");
+        const { error: profileInsertError } = await admin.from("student_profiles").insert({ student_id: student.id });
+        if (profileInsertError && profileInsertError.code !== "23505") throw profileInsertError;
+        if (!profileInsertError) repairs.push("Created your missing health profile record.");
       }
     }
 

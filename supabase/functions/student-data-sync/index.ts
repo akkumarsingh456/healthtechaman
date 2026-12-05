@@ -57,23 +57,67 @@ Deno.serve(async (req) => {
     // Never take a row from another active auth account.
     if (!student && user.email && user.email_confirmed_at) {
       const verifiedEmail = user.email.trim().toLowerCase();
-      const { data: candidates, error: candidateError } = await admin.from("students").select("id, user_id, email").ilike("email", verifiedEmail).limit(2);
+      // Use equality rather than a wildcard email search.
+      const { data: candidates, error: candidateError } = await admin
+        .from("students")
+        .select("id, user_id, email")
+        .eq("email", verifiedEmail)
+        .limit(2);
       if (candidateError) throw candidateError;
       if (candidates?.length === 1) {
         const candidate = candidates[0];
         let canRecover = candidate.user_id == null;
-        if (candidate.user_id && candidate.user_id !== user.id) {
-          const { data: previousOwner, error: previousOwnerError } = await admin.auth.admin.getUserById(candidate.user_id);
-          if (previousOwner) issues.push("A matching student record is linked to another active login. No account link was changed.");
-          else if (previousOwnerError && previousOwnerError.status === 404) canRecover = true;
-          else if (previousOwnerError) throw previousOwnerError;
+        const previousUserId = candidate.user_id && candidate.user_id !== user.id
+          ? candidate.user_id
+          : null;
+        if (previousUserId) {
+          const { data: previousOwner, error: previousOwnerError } =
+            await admin.auth.admin.getUserById(previousUserId);
+          if (previousOwner?.user) {
+            // A stale auth UUID may be replaced only when BOTH the current
+            // login and the previous owner have independently verified the
+            // exact same email as the student record.
+            const previousEmail = (previousOwner.user?.email || "").trim().toLowerCase();
+            const previousEmailVerified = !!previousOwner.user?.email_confirmed_at;
+            const studentEmail = (candidate.email || "").trim().toLowerCase();
+            if (
+              previousEmailVerified &&
+              previousEmail === verifiedEmail &&
+              studentEmail === verifiedEmail
+            ) {
+              canRecover = true;
+            } else {
+              issues.push("The student record is linked to a different active account. No account link was changed.");
+            }
+          } else if (previousOwnerError && previousOwnerError.status === 404) {
+            canRecover = true;
+          } else if (previousOwnerError) {
+            throw previousOwnerError;
+          }
         }
         if (canRecover) {
           let update = admin.from("students").update({ user_id: user.id, updated_at: new Date().toISOString() }).eq("id", candidate.id);
           update = candidate.user_id == null ? update.is("user_id", null) : update.eq("user_id", candidate.user_id);
           const { data: linked, error: linkError } = await update.select("*").maybeSingle();
           if (linkError) throw linkError;
-          if (linked) { student = linked; repairs.push("Reconnected your existing student record to this verified login."); }
+          if (linked) {
+            student = linked;
+            repairs.push("Reconnected your existing student record to this verified login.");
+            // Appointments are keyed by auth user id rather than students.id.
+            // Keep those records attached to the same verified email owner
+            // when repairing a stale auth UUID.
+            if (previousUserId) {
+              const { data: movedAppointments, error: appointmentMoveError } = await admin
+                .from("appointments")
+                .update({ patient_id: user.id })
+                .eq("patient_id", previousUserId)
+                .select("id");
+              if (appointmentMoveError) throw appointmentMoveError;
+              if (movedAppointments?.length) {
+                repairs.push(`Reconnected ${movedAppointments.length} appointment records to this verified login.`);
+              }
+            }
+          }
         }
       } else if ((candidates?.length ?? 0) > 1) issues.push("Multiple student records match this verified email. Administrator review is required.");
       else issues.push("No student record matches this verified login email.");
@@ -97,10 +141,23 @@ Deno.serve(async (req) => {
         admin.from("student_profiles").select("student_id").eq("student_id", student.id).maybeSingle(),
       ]);
 
+    const countErrors = [
+      leavesRes.error, visitsRes.error, prescriptionsRes.error,
+      labsRes.error, apptsRes.error, profileRes.error,
+    ].filter(Boolean);
+    if (countErrors.length) {
+      throw new Error(`Could not verify every student record category: ${countErrors.map((e: any) => e.message).join("; ")}`);
+    }
+
     if (!profileRes.data) {
-      issues.push("Extended health profile was missing — created an empty one.");
-      await admin.from("student_profiles").insert({ student_id: student.id });
-      repairs.push("Initialized student health profile shell.");
+      const { error: profileInsertError } = await admin
+        .from("student_profiles")
+        .insert({ student_id: student.id });
+      if (profileInsertError && profileInsertError.code !== "23505") throw profileInsertError;
+      if (!profileInsertError) {
+        issues.push("Extended health profile was missing — an empty profile shell was initialized.");
+        repairs.push("Initialized student health profile shell.");
+      }
     }
 
     return json({
