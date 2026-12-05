@@ -105,8 +105,8 @@ WITH CHECK (
 
 -- The private lab-report bucket uses the same owner resolver, avoiding a
 -- students-table policy traversal during storage authorization.
-DROP POLICY IF EXISTS "Students can view own lab report files" ON storage.objects;
-CREATE POLICY "Students can view own lab report files"
+DROP POLICY IF EXISTS "Students can read own lab report files" ON storage.objects;
+CREATE POLICY "Students can read own lab report files"
 ON storage.objects FOR SELECT TO authenticated
 USING (
   bucket_id = 'lab-reports'
