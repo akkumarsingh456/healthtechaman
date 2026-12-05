@@ -199,14 +199,19 @@ Deno.serve(async (req) => {
         admin.from("appointments").select("id", { count: "exact", head: true }).eq("patient_id", user.id),
         admin.from("student_profiles").select("student_id").eq("student_id", student.id).maybeSingle(),
       ]);
+      const recordErrors = [leaves.error, visits.error, rx.error, labs.error, appts.error, profile.error].filter(Boolean);
+      if (recordErrors.length) {
+        throw new Error("Could not verify every student record category: " + recordErrors.map((e: any) => e.message).join("; "));
+      }
       counts.medical_leaves = leaves.count ?? 0;
       counts.health_visits = visits.count ?? 0;
       counts.prescriptions = rx.count ?? 0;
       counts.lab_reports = labs.count ?? 0;
       counts.appointments = appts.count ?? 0;
       if (!profile.data) {
-        const { error } = await admin.from("student_profiles").insert({ student_id: student.id });
-        if (!error) repairs.push("Created your missing health profile record.");
+        const { error: profileInsertError } = await admin.from("student_profiles").insert({ student_id: student.id });
+        if (profileInsertError && profileInsertError.code !== "23505") throw profileInsertError;
+        if (!profileInsertError) repairs.push("Created your missing health profile record.");
       }
     }
 
