@@ -57,12 +57,11 @@ Deno.serve(async (req) => {
     // Never take a row from another active auth account.
     if (!student && user.email && user.email_confirmed_at) {
       const verifiedEmail = user.email.trim().toLowerCase();
-      // Escape PostgREST ILIKE metacharacters so this is an exact email match,
-      // not a wildcard search that could select another student's record.
-      const exactEmailPattern = verifiedEmail.replace(/[\\%_]/g, "\\      const { data: candidates, error: candidateError } = await admin.from("students").select("id, user_id, email").ilike("email", verifiedEmail).limit(2);");
-      const { data: candidates, error: candidateError } = await admin.from("students")
+      // Use equality rather than a wildcard email search.
+      const { data: candidates, error: candidateError } = await admin
+        .from("students")
         .select("id, user_id, email")
-        .ilike("email", exactEmailPattern)
+        .eq("email", verifiedEmail)
         .limit(2);
       if (candidateError) throw candidateError;
       if (candidates?.length === 1) {
