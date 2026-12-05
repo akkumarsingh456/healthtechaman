@@ -61,7 +61,7 @@ Deno.serve(async (req) => {
       const { data: candidates, error: candidateError } = await admin
         .from("students")
         .select("id, user_id, email")
-        .eq("email", verifiedEmail)
+        .ilike("email", verifiedEmail)
         .limit(2);
       if (candidateError) throw candidateError;
       if (candidates?.length === 1) {
