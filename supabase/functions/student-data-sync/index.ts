@@ -74,7 +74,7 @@ Deno.serve(async (req) => {
         if (previousUserId) {
           const { data: previousOwner, error: previousOwnerError } =
             await admin.auth.admin.getUserById(previousUserId);
-          if (previousOwner) {
+          if (previousOwner?.user) {
             // A stale auth UUID may be replaced only when BOTH the current
             // login and the previous owner have independently verified the
             // exact same email as the student record.
