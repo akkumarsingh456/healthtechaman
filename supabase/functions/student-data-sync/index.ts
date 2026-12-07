@@ -150,14 +150,9 @@ Deno.serve(async (req) => {
     }
 
     if (!profileRes.data) {
-      const { error: profileInsertError } = await admin
-        .from("student_profiles")
-        .insert({ student_id: student.id });
-      if (profileInsertError && profileInsertError.code !== "23505") throw profileInsertError;
-      if (!profileInsertError) {
-        issues.push("Extended health profile was missing — an empty profile shell was initialized.");
-        repairs.push("Initialized student health profile shell.");
-      }
+      // Do not manufacture an empty profile row. A missing extended profile
+      // must remain visible as a real data gap, not be disguised as success.
+      issues.push("No saved extended health profile exists for this student. Existing student and medical records were left unchanged.");
     }
 
     return json({

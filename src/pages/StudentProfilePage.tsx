@@ -223,6 +223,7 @@ export default function StudentProfilePage() {
   const [viewingLabReport, setViewingLabReport] = useState<LabReport | null>(null);
   const [workflowsByLeave, setWorkflowsByLeave] = useState<Record<string, ApprovalWorkflowRow>>({});
   const [loading, setLoading] = useState(true);
+  const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
 
   // Edit state
   const [isEditing, setIsEditing] = useState(false);
@@ -301,6 +302,10 @@ export default function StudentProfilePage() {
   }, [user, roleLoading]);
 
   const fetchData = async (attempt = 0): Promise<void> => {
+    if (attempt === 0) {
+      setLoading(true);
+      setProfileLoadError(null);
+    }
     try {
       // Make sure the login session is fully restored before reading data
       // (on a fresh browser the first request can otherwise run too early).
@@ -322,11 +327,17 @@ export default function StudentProfilePage() {
         .eq('user_id', user!.id)
         .maybeSingle();
 
+      if (studentErr) {
+        throw new Error(`Could not load your saved student profile: ${studentErr.message}`);
+      }
+
       if (!studentData && attempt < 5) {
-        // Retry with backoff instead of showing an empty profile.
-        if (studentErr) console.warn('Student profile load failed, retrying', studentErr.message);
-        setTimeout(() => fetchData(attempt + 1), Math.min(800 * 2 ** attempt, 8000));
+        // Allow the verified account-link recovery a short window to complete.
+        setTimeout(() => void fetchData(attempt + 1), Math.min(800 * 2 ** attempt, 8000));
         return;
+      }
+      if (!studentData) {
+        throw new Error("No student record is linked to this signed-in account. Your historical records have not been deleted. Please contact the campus administrator to verify the account-to-student link.");
       }
 
       if (studentData) {
@@ -350,6 +361,14 @@ export default function StudentProfilePage() {
             .eq('student_id', studentData.id)
             .order('created_at', { ascending: false }),
         ]);
+
+        const readErrors = [
+          profileRes.error, visitsRes.error, prescriptionsRes.error,
+          completedApptsRes.error, labReportsRes.error,
+        ].filter(Boolean);
+        if (readErrors.length) {
+          throw new Error(`Some saved health records could not be loaded: ${readErrors.map((e: any) => e.message).join("; ")}`);
+        }
 
         setHealthProfile(profileRes.data as StudentHealthProfile | null);
         setPrescriptions((prescriptionsRes.data as unknown as StudentPrescription[]) || []);
@@ -496,7 +515,8 @@ export default function StudentProfilePage() {
         });
       }
     } catch (err) {
-      console.error(err);
+      console.error("Student profile data load failed:", err);
+      setProfileLoadError(err instanceof Error ? err.message : "Unable to load saved student data. Please retry.");
     } finally {
       setLoading(false);
     }
@@ -899,6 +919,20 @@ export default function StudentProfilePage() {
     <div className="min-h-screen bg-background">
       <Header />
       <div className="max-w-4xl mx-auto p-6 space-y-6">
+        {profileLoadError && (
+          <Card className="border-destructive">
+            <CardContent className="pt-6">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="h-5 w-5 text-destructive mt-0.5" />
+                <div className="flex-1 space-y-2">
+                  <p className="font-semibold text-destructive">Saved student data could not be fully loaded</p>
+                  <p className="text-sm text-muted-foreground">{profileLoadError}</p>
+                  <Button variant="outline" size="sm" onClick={() => void fetchData()}>Retry loading profile</Button>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
         {/* Page Title */}
         <div className="flex items-center justify-between">
           <div>
